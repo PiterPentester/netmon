@@ -1,0 +1,111 @@
+# Edit the three marked values, then: kubectl apply -f k8s.yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: netmon
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: netmon-data
+  namespace: netmon
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: ntfy-cache
+  namespace: netmon
+spec:
+  accessModes: [ReadWriteOnce]
+  storageClassName: local-path
+  resources:
+    requests:
+      storage: 1Gi
+---
+# ntfy on the host network: reachable at http://<pi-ip>:8081 from the phone and
+# at http://127.0.0.1:8081 from netmon, with no kube-proxy in the path.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: ntfy
+  namespace: netmon
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: ntfy}
+  template:
+    metadata:
+      labels: {app: ntfy}
+    spec:
+      hostNetwork: true
+      dnsPolicy: Default
+      containers:
+        - name: ntfy
+          image: binwiederhier/ntfy:latest   # pin a version once it works
+          args: ["serve"]
+          env:
+            - {name: NTFY_LISTEN_HTTP, value: ":8081"}
+            - {name: NTFY_BASE_URL, value: "http://192.168.31.200:8081"}   # EDIT 1: the Pi's LAN IP
+            - {name: NTFY_CACHE_FILE, value: /var/cache/ntfy/cache.db}
+            - {name: NTFY_CACHE_DURATION, value: 24h}
+          volumeMounts:
+            - {name: cache, mountPath: /var/cache/ntfy}
+          resources:
+            requests: {cpu: 20m, memory: 32Mi}
+            limits: {memory: 128Mi}
+      volumes:
+        - name: cache
+          persistentVolumeClaim: {claimName: ntfy-cache}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: netmon
+  namespace: netmon
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: netmon}
+  template:
+    metadata:
+      labels: {app: netmon}
+    spec:
+      hostNetwork: true
+      dnsPolicy: Default      # use the node's resolver, as the rest of the LAN would
+      securityContext:
+        fsGroup: 65532
+      containers:
+        - name: netmon
+          image: netmon:0.1
+          imagePullPolicy: IfNotPresent
+          env:
+            - {name: NETMON_ROUTER, value: "192.168.31.1"}            # EDIT 2: router IP
+            - {name: NETMON_NTFY_URL, value: "http://127.0.0.1:8081"}
+            - {name: TZ, value: "Etc/UTC"}                           # EDIT 3: e.g. Europe/Berlin
+            # Optional tuning, defaults shown:
+            # - {name: NETMON_PERSIST, value: "3s"}
+            # - {name: NETMON_LATENCY_THRESHOLD, value: "300ms"}
+            # - {name: NETMON_STARTUP_GRACE, value: "120s"}
+            # - {name: NETMON_DNS_SERVER, value: "192.168.1.1"}      # test the router's DNS instead of the system resolver
+          volumeMounts:
+            - {name: data, mountPath: /data}
+          livenessProbe:
+            httpGet: {path: /healthz, port: 8099, host: 127.0.0.1}
+            periodSeconds: 20
+            failureThreshold: 3
+          resources:
+            requests: {cpu: 20m, memory: 24Mi}
+            limits: {memory: 96Mi}
+      volumes:
+        - name: data
+          persistentVolumeClaim: {claimName: netmon-data}

@@ -1,0 +1,7 @@
+.git
+.github
+.env
+.gitignore
+.pre-commit-config.yaml
+README.md
+k8s.yaml
