@@ -86,7 +86,7 @@ spec:
         fsGroup: 65532
       containers:
         - name: netmon
-          image: netmon:0.1
+          image: ghcr.io/piterpentester/netmon:e6fb8d79
           imagePullPolicy: IfNotPresent
           env:
             - {name: NETMON_ROUTER, value: "192.168.31.1"}            # EDIT 2: router IP
